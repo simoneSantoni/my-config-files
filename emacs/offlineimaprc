@@ -16,7 +16,7 @@ maxage = 30
 # message source. That makes strict RFC 822 parsers (mu) see zero headers:
 # no date (1970), no subject, sorted out of sight in mu4e. Strip the junk
 # right after every sync, before mu indexes. See the script's docstring.
-postsynchook = python3 /home/simon/githubRepos/my-config-files/emacs/fix-leading-mbox-line.py
+postsynchook = python3 /home/simon/githubRepos/my-config-files/emacs/fix-leading-mbox-line.py && python3 -P /home/simon/githubRepos/my-config-files/emacs/reconcile-gmail-seen.py --apply
 
 [Repository GmailLocal]
 type = Maildir

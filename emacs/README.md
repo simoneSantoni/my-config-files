@@ -185,8 +185,19 @@ mu index
 The Gmail App Password is read from `~/.keys/emacs_stellaris16.txt`; that file
 must contain only the password and must remain readable only by its owner. The
 tracked configuration contains no credential. The same file is used for Gmail
-IMAP and SMTP. OfflineIMAP keeps the most recent 30 days of mail. The TLS
-trust-store path is Fedora-specific.
+IMAP and SMTP. OfflineIMAP downloads the most recent 30 days of mail; older
+cached messages remain locally. The post-sync hook runs
+`reconcile-gmail-seen.py --apply` to refresh their read/unread flags from Gmail
+using read-only IMAP queries. It updates both Maildir flags and OfflineIMAP’s
+status cache, preserves pending local flag changes, and records repairs under
+`~/.local/state/gmail-seen-reconciliation/`. Without this step, `maxage` leaves
+older messages with stale unread flags. Run the helper without `--apply` to
+preview repairs. It uses the existing OfflineIMAP account and authentication.
+
+The mu4e Unread bookmark searches Gmail’s All Mail copy so labels do not count
+the same message twice and Spam/Bin do not inflate the count. The Inbox shortcut
+continues to show the Inbox’s own unread count. The TLS trust-store path is
+Fedora-specific.
 
 ## Notable configuration
 

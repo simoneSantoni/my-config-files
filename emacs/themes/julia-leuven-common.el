@@ -55,10 +55,15 @@ DARK selects the dark palette; GREEN-PAPER tints the light background green."
                (if (< s .12)
                    (if background (if (> v .97) bg surface)
                      (if (< v .3) fg muted))
-                 (let ((accent (cond ((or (< h .08) (> h .94)) blue)
-                                     ((< h .19) purple)
-                                     ((< h .46) red)
-                                     ((< h .72) green) (t purple))))
+                 ;; `color-rgb-to-hsv' returns HUE in radians, not 0-1.
+                 ;; Without this division every hue above .94 rad -- all
+                 ;; but pure reds -- fell through to blue, and the inherited
+                 ;; faces (ansi-color, diff, magit...) went blue together.
+                 (let* ((turn (/ h (* 2 float-pi)))
+                        (accent (cond ((or (< turn .08) (> turn .94)) blue)
+                                      ((< turn .19) purple)
+                                      ((< turn .46) red)
+                                      ((< turn .72) green) (t purple))))
                    (if background (tint accent) accent))))))
          (walk (tree &optional background)
            (cond ((null tree) nil)
@@ -81,6 +86,9 @@ DARK selects the dark palette; GREEN-PAPER tints the light background green."
       ;; Terminal output uses ANSI faces rather than font-lock.  Mirror the
       ;; Ghostty palette and the requested accent swaps, with both foreground
       ;; and background defined because vterm queries each independently.
+      ;; `ansi-color-*' is listed as well: ghostel's palette faces inherit it
+      ;; (as do comint and eshell), and the hue mapping alone would give the
+      ;; bright slots the same colour as the normal ones.
       (cl-loop for suffix in '(black red green yellow blue magenta cyan white
                                bright-black bright-red bright-green bright-yellow
                                bright-blue bright-magenta bright-cyan bright-white)
@@ -92,7 +100,7 @@ DARK selects the dark palette; GREEN-PAPER tints the light background green."
                                     "#afe49f" "#dcb3ee" "#a4dca2" "#ffffff")
                                 (list muted "#304eb8" "#a82f29" "#78418f"
                                       "#205f1b" "#80459d" "#246820" "#ffffff")))
-               do (dolist (prefix '(term-color- vterm-color-))
+               do (dolist (prefix '(ansi-color- term-color- vterm-color-))
                     (face (intern (format "%s%s" prefix suffix))
                           :foreground colour :background colour)))
       (face 'default :foreground fg :background bg)

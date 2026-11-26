@@ -86,3 +86,10 @@ if [[ -f ~/.config/fastfetch/$HOST.txt ]]; then
 else
   fastfetch
 fi
+
+# bun completions
+[ -s "/home/simon/.bun/_bun" ] && source "/home/simon/.bun/_bun"
+
+# bun
+export BUN_INSTALL="$HOME/.bun"
+export PATH="$BUN_INSTALL/bin:$PATH"

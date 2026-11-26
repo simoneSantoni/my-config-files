@@ -18,10 +18,68 @@
 ;; body, so the compiler cannot see either definition even though both resolve
 ;; fine at runtime.
 ;;
-;; `silent' still records everything in *Native-compile-Log* (`nil' would not),
+;; `silent' still records everything (`nil' would not): the lines are appended
+;; to *Warnings* without displaying it, next to the full *Native-compile-Log*,
 ;; so a genuine failure is still there to read -- it just stops the buffer from
-;; stealing the window on every install.
+;; stealing the window on every install. Expect a long burst of them after an
+;; Emacs upgrade, when a fresh eln-cache recompiles every package once.
 (setq native-comp-async-report-warnings-errors 'silent)
+
+;; --- Cookie-less site-start files -------------------------------------------
+;; Emacs 31 warns about every Lisp file loaded without a `lexical-binding'
+;; cookie. Two rpm-owned files in /usr/share/emacs/site-lisp/site-start.d/ lack
+;; one -- asy-init.el (asymptote) and cmake-init.el (cmake-data) -- so every
+;; startup popped *Warnings* about files we cannot fix: they are root-owned and
+;; an edit is overwritten by the next package update. Both only register
+;; autoloads and `auto-mode-alist' entries, so the dialect they are read in
+;; makes no difference.
+;;
+;; site-start runs before init.el (and before early-init.el -- there is no user
+;; file ahead of it), but in a normal GUI session a warning raised that early is
+;; queued and only shown after init, when this setting is already in place.
+;; A daemon shows warnings immediately, so there the two lines still land in
+;; *Warnings*; nothing short of --no-site-file prevents that.
+;;
+;; The warning type is (files missing-lexbind-cookie FILE) and suppression
+;; matches by prefix, so naming the files keeps the check alive for everything
+;; else, including our own code and any site-start file a future rpm adds.
+;; Delete an entry once its rpm ships a cookie.
+(dolist (file '("asy-init.el" "cmake-init.el"))
+  (add-to-list 'warning-suppress-log-types
+               (list 'files 'missing-lexbind-cookie
+                     (concat "/usr/share/emacs/site-lisp/site-start.d/" file))))
+
+;; --- Cookie-less scratch scripts under /tmp ----------------------------------
+;; The coding agents (codex in particular) drive this Emacs by writing a
+;; throwaway script such as /tmp/add-sei-event.el and running
+;; `emacsclient --eval (load ...)' on it. Those scripts never carry a cookie,
+;; so each one popped *Warnings* in the middle of whatever was on screen, about
+;; a file that is run once and never read again.
+;;
+;; The list above cannot cover them: suppression compares the file element of
+;; the warning type with `equal', so there is no way to name a directory, and
+;; the script names are new every time. Instead the function Emacs calls to
+;; pick the dialect of a cookie-less file is wrapped: for a file under
+;; `temporary-file-directory' the whole (files missing-lexbind-cookie) family
+;; is suppressed around that one call. The wrapped function still decides the
+;; dialect, so these scripts are read exactly as before (dynamic binding), and
+;; every file outside /tmp still warns.
+;;
+;; FROM is a file name, or the " *load*" buffer with `load-file-name' set.
+;; A plain `eval-buffer' has neither and keeps its warning.
+(defun os-default-lexical-binding (from)
+  "Like `internal--get-default-lexical-binding', but quiet for temp files.
+FROM is the file name or buffer whose Lisp dialect is being chosen."
+  (let* ((file (if (stringp from) from load-file-name))
+         (warning-suppress-log-types
+          (if (and file
+                   (string-prefix-p (expand-file-name temporary-file-directory)
+                                    (expand-file-name file)))
+              (cons '(files missing-lexbind-cookie) warning-suppress-log-types)
+            warning-suppress-log-types)))
+    (internal--get-default-lexical-binding from)))
+(setq internal--get-default-lexical-binding-function
+      #'os-default-lexical-binding)
 
 ;; This org-roam-ui release triggers false undefined-function diagnostics for
 ;; its obsolete aliases and optional ORB integration during native compilation.
@@ -138,6 +196,10 @@
                            calfw
                            calfw-org
                            calfw-cal
+                           ;; SVG week grid over org timestamps, editable
+                           ;; (MELPA, Gleek/org-timegrid); see its section
+                           ;; after calfw.
+                           org-timegrid
                            doom-modeline
                            minions
                            nerd-icons
@@ -195,6 +257,14 @@
                            ;; release 2018). Configured next to forge in the
                            ;; Git section.
                            org-sync
+                           ;; ACP client for Claude/Codex/etc. in a comint
+                           ;; buffer (MELPA, xenodium/agent-shell); pulls acp
+                           ;; and shell-maker. See its section after codex-ide.
+                           agent-shell
+                           ;; ECA (Editor Code Assistant) client (MELPA,
+                           ;; editor-code-assistant/eca-emacs). See its
+                           ;; section after agent-shell.
+                           eca
                            smudge)))
   (dolist (pkg required-packages)
     (unless (package-installed-p pkg)
@@ -213,7 +283,7 @@
                 '(gnu-elpa-keyring-update
                   claude-code-ide emacs-codex-ide rainbow-csv emacs-zulip
                   dired-sidebar org-sidebar all-the-icons-dired
-                  insert-uuid mathpix org foxglove-themes))))
+                  insert-uuid mathpix org foxglove-themes earwig whisper))))
 
 ;; Mathpix is installed from upstream Git, alongside the archive packages above.
 (unless (package-installed-p 'mathpix)
@@ -294,6 +364,15 @@
 ;; `modus-themes' (>= 5.0), already on disk as an ef-themes dependency.
 (unless (package-installed-p 'foxglove-themes)
   (package-vc-install "https://gitlab.com/vegasharmon/foxglove-themes"))
+
+;; Speech input, two packages, neither on an archive (see the "Speech input"
+;; section after eca). Both have no dependencies beyond Emacs 29.1. The whisper
+;; repository is `whisper.el', so the name is given explicitly rather than left
+;; to `package-vc-install' to derive from the URL -- the codex/zulip trap again.
+(unless (package-installed-p 'earwig)
+  (package-vc-install '(earwig :url "https://github.com/thndrbrrr/earwig")))
+(unless (package-installed-p 'whisper)
+  (package-vc-install '(whisper :url "https://github.com/natrys/whisper.el")))
 
 ;; Import PATH (and other env) from the shell. GUI Emacs launched from a
 ;; desktop launcher gets a minimal PATH that omits ~/.local/bin, so tools like
@@ -706,6 +785,44 @@ is globally special -- each owning file declares it for itself."
   (let ((org-disable-agenda-to-diary t))
     (apply fn args)))
 
+;; --- Week grid (org-timegrid) ------------------------------------------------
+;; A third calendar view, and the only one that *writes*: an SVG week grid
+;; over the active timestamps (plain, SCHEDULED, DEADLINE) and CLOCK lines of
+;; the agenda files, where dragging, resizing, renaming or deleting a block
+;; edits its source heading. calfw above stays the read-only month overview,
+;; `calendar' keeps the diary and date arithmetic.
+;;
+;; Nothing is `require'd: `org-timegrid-week' is autoloaded from
+;; org-timegrid-org.el, which loads the rest. Needs SVG support, which the
+;; pgtk build has.
+;;
+;; Two settings, both for the same reason as calfw's `os-calfw-org-events':
+;;   - `org-timegrid-org-files' is a function, not the default `agenda'
+;;     symbol. `org-agenda-files' is only recomputed by the advice on
+;;     `org-agenda' in ~/slimer/org-config.el, so a grid opened before any
+;;     agenda would miss files created mid-session. The function runs the
+;;     same refresh on every query.
+;;   - New blocks that are not attached to an existing heading would land in
+;;     `~/.emacs.d/calendar.org' by default, a file outside every repo and
+;;     outside the agenda. They go to the Captain's Log under "Captured items"
+;;     instead, the single capture point org-config.el's templates use, and
+;;     are dispatched from there during review like any other capture.
+;; Edits stay unsaved (`org-timegrid-org-auto-save' is nil), as with any
+;; other buffer edit. `C-c g' for *g*rid, next to calfw's `C-c v'; `C-c c'
+;; stays reserved for `org-capture'.
+(defun os-org-timegrid-files ()
+  "Return the agenda files, recomputed first so new files are included."
+  (when (fboundp 'organization-refresh-agenda-files)
+    (organization-refresh-agenda-files))
+  (org-agenda-files))
+(setq org-timegrid-org-files #'os-org-timegrid-files)
+(when (bound-and-true-p org-default-notes-file)
+  (setq org-timegrid-org-capture-file org-default-notes-file
+        org-timegrid-org-capture-template
+        '(:target (headline "Captured items")
+          :template "* %{title}\n%{time-range}\n%?")))
+(global-set-key (kbd "C-c g") #'org-timegrid-week)
+
 ;; --- Bibliography, graph, and node queries ----------------------------------
 ;; Four things layered on org-roam, all from MELPA:
 ;;   citar + citar-org-roam -- a completion UI over the .bib for org-cite, with
@@ -900,6 +1017,86 @@ is globally special -- each owning file declares it for itself."
   (face-remap-set-base 'fixed-pitch 'default))
 
 (add-hook 'codex-ide-session-mode-hook #'simon-codex-use-default-font)
+
+;; --- agent-shell ------------------------------------------------------------
+;; A third agent front end, next to claude-code-ide (CLI in vterm) and codex-ide
+;; (Codex only): agent-shell speaks ACP, the Agent Client Protocol, so one
+;; native Emacs buffer (shell-maker/comint, no terminal emulation) drives any of
+;; ~two dozen agents -- Claude, Codex, Gemini, opencode, ... It does not talk to
+;; the `claude'/`codex' CLIs directly but to ACP adapters, installed with npm
+;; (whose prefix here is ~/.local, so they land in ~/.local/bin, already on the
+;; PATH exec-path-from-shell imports):
+;;   npm install -g @agentclientprotocol/claude-agent-acp   ; claude-agent-acp
+;;   npm install -g @agentclientprotocol/codex-acp          ; codex-acp
+;; Those are outside package.el; upgrade them with `npm update -g'.
+;;
+;; Authentication is the subscription login both CLIs already hold, not API
+;; keys -- these restate upstream's defaults so the choice is visible here.
+;; Forked sessions restore their history (0.98, needs claude-agent-acp >= 0.90).
+;;
+;; Not `require'd: `agent-shell' and the per-agent start commands are
+;; autoloaded, and the settings below are applied once the package loads.
+;; `C-c A' rather than upstream's suggested `C-c C-w', which is a major-mode
+;; key (org-refile in Org buffers) and would be shadowed there.
+(with-eval-after-load 'agent-shell
+  (setopt agent-shell-anthropic-authentication
+          (agent-shell-anthropic-make-authentication :login t)
+          agent-shell-openai-authentication
+          (agent-shell-openai-make-authentication :login t)
+          agent-shell-session-fork-restore-history t))
+(global-set-key (kbd "C-c A") #'agent-shell)
+
+;; --- eca --------------------------------------------------------------------
+;; A fourth agent front end. ECA (Editor Code Assistant) is editor-agnostic: a
+;; standalone `eca' server (Clojure, native binary) owns the model providers,
+;; tools and MCP servers and talks to this thin Emacs client over a JSON-RPC
+;; protocol, much as an LSP server does. So, unlike agent-shell, it needs no
+;; per-agent adapter -- the provider (Anthropic, OpenAI, Copilot, Ollama, ...)
+;; is chosen inside ECA, by `/login' in the chat or API keys in the environment
+;; (exec-path-from-shell imports the shell's).
+;;
+;; Not `require'd, for the same reason as ghostel: the server binary is not
+;; installed here. On the first `M-x eca' the client finds `eca' neither in
+;; `eca-custom-command' nor on PATH, so it downloads and caches it -- a
+;; first-run network fetch that must never happen during (daemon) startup.
+;; `eca' is autoloaded; `C-c E' is the global entry point, and inside ECA
+;; buffers `C-c .' opens its transient menu.
+(global-set-key (kbd "C-c E") #'eca)
+
+;; --- Speech input: whisper.el + earwig -------------------------------------
+;; Two local speech-to-text packages, at different levels:
+;;
+;; whisper.el is plain dictation: `C-c r' (`whisper-run') starts recording
+;; with ffmpeg (PulseAudio input, which PipeWire serves), `C-c r' again stops
+;; it and inserts whisper.cpp's transcription at point. It is also the backend
+;; ECA uses for speech-to-text. The first `whisper-run' clones and builds
+;; whisper.cpp (git, cmake, g++) and downloads the model into
+;; ~/.emacs.d/.cache/ -- a first-run cost like ghostel's, so no `require'; the
+;; commands are autoloaded. Half the cores rather than whisper.cpp's own cap of
+;; four, as upstream suggests.
+;;
+;; earwig is dictation *plus* voice commands, streaming text in at each pause,
+;; with learned corrections. Its keys are F7 dictate, F8 command, F9 correct
+;; (Linux defaults; Cmd keys are macOS only), active while `earwig-mode' is on.
+;; It needs `sox' (streaming; ffmpeg works without it) and a separate speech
+;; server answering OpenAI's POST /v1/audio/transcriptions -- upstream's is
+;; Orukeet, installed in ~/.local/share/orukeet (uv venv on Python 3.12, the
+;; wheel plus examples/local_server.py, `orukeet install --device cpu': CPU
+;; rather than `auto', which would pick CUDA and keep the laptop's dGPU
+;; awake). Earwig starts it itself with the command below, on port 18178.
+;; Orukeet itself is verified on Linux; earwig's Linux branch is written but
+;; untested upstream (docs/roadmap/linux-testing.md), so the mode is
+;; deliberately *not* enabled at startup. Turn it on with `M-x earwig-mode'
+;; once `M-x earwig-check-setup' passes.
+(global-set-key (kbd "C-c r") #'whisper-run)
+(with-eval-after-load 'whisper
+  (setopt whisper-use-threads (max 1 (/ (num-processors) 2))))
+(with-eval-after-load 'earwig
+  (setopt earwig-speech-server-directory "~/.local/share/orukeet"
+          earwig-speech-server-command '(".venv/bin/python" "local_server.py"
+                                         "--installation" "installation.json"
+                                         "--port" "18178")
+          earwig-speech-server-base-url "http://127.0.0.1:18178"))
 
 
 ;; --- pdf-tools --------------------------------------------------------------
@@ -2426,6 +2623,16 @@ of erroring on every save."
 ;; the real trash -- pointing mu4e there files deletions into a dead label.
 (setq mu4e-trash-folder  "/gmail/[Gmail].Bin")
 (setq mu4e-refile-folder "/gmail/[Gmail].All Mail")
+
+;; Gmail's All Mail is the canonical copy for ordinary unread messages. Searching
+;; every local label duplicates messages and includes Spam/Bin (which Gmail does
+;; not necessarily mark with Maildir's T flag). Keep the other bookmarks intact.
+(when (featurep 'mu4e)
+  (dolist (bookmark mu4e-bookmarks)
+    (when (equal (plist-get bookmark :name) "Unread messages")
+      (setf (plist-get bookmark :query)
+            "flag:unread AND maildir:\"/gmail/[Gmail].All Mail\""))))
+
 ;; Gmail keeps its own copy of everything you send (via IMAP), so telling mu4e
 ;; to also file a copy would duplicate it. `delete' = hand off to Gmail.
 (setq mu4e-sent-messages-behavior 'delete)
@@ -2696,8 +2903,16 @@ above for why let-binding `shr-base' (what upstream does) cannot work."
  ;; If you edit it by hand, you could mess it up, so be careful.
  ;; Your init file should contain only one such instance.
  ;; If there is more than one, they won't work right.
+ '(column-number-mode t)
  '(custom-safe-themes
-   '("e0c071f25577ed64d63ab0a77f032ff401e3b362aa126b8a4e0b09a18c310cd4"
+   '("8bffaccb8930a5e9e519485c0ed7e13cf4af4c86cda1e62c6d0bc597329776e9"
+     "87fa3605a6501f9b90d337ed4d832213155e3a2e36a512984f83e847102a42f4"
+     "b5fd9c7429d52190235f2383e47d340d7ff769f141cd8f9e7a4629a81abc6b19"
+     "a6920ee8b55c441ada9a19a44e9048be3bfb1338d06fc41bce3819ac22e4b5a1"
+     "be0d9f0e72a4ebc4a59c382168921b082b4dc15844bdaf1353c08157806b3321"
+     "57a29645c35ae5ce1660d5987d3da5869b048477a7801ce7ab57bfb25ce12d3e"
+     "67256d7183dc290d2e7b5ab13137774f8d4547a0040986a3a13edb6a208538fa"
+     "e0c071f25577ed64d63ab0a77f032ff401e3b362aa126b8a4e0b09a18c310cd4"
      "e5957c6c57f6e325d6a0f4d6dfabdc4377457a4cd626f44f8bc6084396b5b3cf"
      "e7e15acc1ebe548c76270deb1b03110968acbea74c3046bf1c79d6501c7e7807"
      "de8106f57663c5966684ec4dd4e57028491fd27d8a382d386a58814cf5a3cf66"
@@ -2740,6 +2955,8 @@ above for why let-binding `shr-base' (what upstream does) cannot work."
      "0f1341c0096825b1e5d8f2ed90996025a0d013a0978677956a9e61408fcd2c77"
      "4594d6b9753691142f02e67b8eb0fda7d12f6cc9f1299a49b819312d6addad1d"
      default))
+ '(display-battery-mode t)
+ '(display-time-mode t)
  '(org-agenda-files
    '("/home/simon/org-mode/agenda/invites.org"
      "/home/simon/org-mode/agenda/index.org"
@@ -2804,9 +3021,9 @@ above for why let-binding `shr-base' (what upstream does) cannot work."
 		      "https://github.com/manzaltu/claude-code-ide.el")))
  '(safe-local-variable-directories '("/home/simon/org-mode/"))
  '(safe-local-variable-values
-   '((org-use-property-inheritance . t) (org-log-into-drawer . "LOGBOOK")
-     (org-log-done . time) (org-startup-indented . t)
-     (org-startup-folded . content))))
+   '((org-image-actual-width) (org-use-property-inheritance . t)
+     (org-log-into-drawer . "LOGBOOK") (org-log-done . time)
+     (org-startup-indented . t) (org-startup-folded . content))))
 (custom-set-faces
  ;; custom-set-faces was added by Custom.
  ;; If you edit it by hand, you could mess it up, so be careful.

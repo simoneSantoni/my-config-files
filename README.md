@@ -98,9 +98,9 @@ GPU-accelerated terminal emulator (Fedora: `dnf copr enable scottames/ghostty`).
 The whole directory is symlinked to `~/.config/ghostty`, because Ghostty resolves
 custom themes from a `themes/` directory beside the config file.
 
-- **Theme**: `julia-leuven-light-green`, matching Emacs' pale green background
-  (`#f1f8f0`). `julia-leuven-light` (white) and `julia-leuven-dark` (charcoal)
-  are the other Julia variants in `ghostty/themes/`. Their ANSI palettes follow
+- **Theme**: `julia-leuven-dark`, matching Emacs' charcoal background
+  (`#1e2028`). `julia-leuven-light` (white) and `julia-leuven-light-green`
+  (pale green, `#f1f8f0`) are the other Julia variants in `ghostty/themes/`. Their ANSI palettes follow
   the Emacs accent swaps; red slots render blue, green slots red, blue slots
   green. Purple supplies the cursor and magenta/yellow slots. Previous
   `ef-elea-light`, `leuven` and `leuven-dark` themes remain available.

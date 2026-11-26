@@ -4,9 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-GNU Emacs 30.2 (Fedora's `emacs-pgtk` rpm: GTK3/pgtk,
+GNU Emacs 31.1 (Fedora's `emacs-pgtk` rpm: GTK3/pgtk,
 `--with-native-compilation=aot`, `--with-modules`, `--with-sqlite3`,
-`--with-tree-sitter`) configuration. A single `init.el` using the built-in
+`--with-tree-sitter`) configuration — 31.1 since the Fedora 45 upgrade in
+2026-11; notes below that say "Emacs 30" predate it and have not all been
+re-checked. A single `init.el` using the built-in
 `package.el` (GNU/NonGNU ELPA + MELPA + `package-vc-install` for Git-only
 packages). No use-package, no literate org config — packages are loaded with
 plain `require` and configured imperatively, with a long comment above each
@@ -62,6 +64,23 @@ package name or the package reinstalls on every startup.
 
 ## Deliberately NOT `require`'d at startup
 
+- **agent-shell** (MELPA; pulls `acp` + `shell-maker`) — ACP client for
+  Claude/Codex/etc. in a native buffer, a third agent front end beside
+  claude-code-ide and codex-ide. Autoloaded; `C-c A` runs `agent-shell`, and
+  its settings (login auth for both agents, fork history restore) sit in
+  `with-eval-after-load`. It talks to npm-installed ACP adapters
+  (`claude-agent-acp`, `codex-acp` in `~/.local/bin`), not to the CLIs.
+- **eca** (MELPA, Editor Code Assistant) — same rule as ghostel: the `eca`
+  server binary is not installed, so the first `M-x eca` (`C-c E`) downloads
+  and caches it; a `require` must not move that fetch into startup. Providers
+  are configured inside ECA (`/login` or API-key env vars), not in init.el.
+- **whisper.el, earwig** (both `package-vc-install`; whisper's repo is
+  `whisper.el`, so its install spec names the package explicitly) — speech
+  input. whisper.el (`C-c r`) builds whisper.cpp and downloads its model on
+  the first `whisper-run`, so it stays autoloaded. `earwig-mode` is **not**
+  turned on at startup: its Linux code is untested upstream and it needs sox
+  plus an Orukeet speech server (`~/.local/share/orukeet`, port 18178);
+  enable it by hand once `earwig-check-setup` passes.
 - **pdf-tools** — `(pdf-loader-install)` defers the one-time `epdfinfo` build
   (poppler + glib headers) until the first PDF opens. Adding
   `(require 'pdf-tools)` triggers that build at every startup — don't.
@@ -367,8 +386,26 @@ emacs --batch -l ~/.emacs.d/init.el \
 Batch mode skips `exec-path-from-shell`, GUI/font setup, and the
 `display-graphic-p`-guarded pieces, so it validates syntax and package loading,
 not appearance. For visual changes, open Emacs and check `*Messages*`.
-Native-comp warnings are logged to `*Native-compile-Log*` (report style is
-`silent` — deliberate; see the comment at the top of `init.el`).
+Native-comp warnings are logged to `*Native-compile-Log*` and appended to
+`*Warnings*` without popping it (report style is `silent` — deliberate; see
+the comment at the top of `init.el`). A long list of "function … is not known
+to be defined" lines there after an Emacs upgrade is the one-off recompile into
+a fresh `eln-cache/<version>`, not a fault.
+
+Emacs 31's "Missing `lexical-binding` cookie" warning is suppressed for exactly
+two rpm-owned site-start files (`asy-init.el`, `cmake-init.el`) via
+`warning-suppress-log-types` at the top of `init.el`. site-start loads before
+both init files, so this works only because GUI startup queues early warnings
+until after init; a daemon prints them immediately and still shows the two.
+
+The same warning is also silenced for any cookie-less file under
+`temporary-file-directory` — the throwaway `/tmp/*.el` scripts agents (codex)
+`load` through `emacsclient`. Suppression types match the file name with
+`equal`, so a directory cannot be listed; instead
+`internal--get-default-lexical-binding-function` is set to
+`os-default-lexical-binding`, which suppresses the type around the stock
+function for temp files only. The dialect is unchanged (dynamic), and files
+anywhere else still warn.
 
 ## System Dependencies
 
@@ -380,6 +417,11 @@ Native-comp warnings are logged to `*Native-compile-Log*` (report style is
 | pdf-tools (epdfinfo) | poppler + glib dev headers, build toolchain |
 | org-roam | none — SQLite is built into Fedora's `emacs-pgtk` (`--with-sqlite3`) |
 | claude-code-ide / codex-ide | `claude` / `codex` CLIs on PATH |
+| agent-shell | ACP adapters: `npm install -g @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp` (npm prefix `~/.local`, no sudo); login via the CLIs' existing auth |
+| ECA | none to build — `eca` server binary downloaded and cached on first `M-x eca` (or put `eca` on PATH / set `eca-custom-command`); network on first run |
+| whisper.el dictation | ffmpeg (with `pulse` input); whisper.cpp built in `~/.emacs.d/.cache/whisper.cpp` (whisper.el's own clone + `cmake -B build && cmake --build build -j`) with `models/ggml-base.bin` — rebuilt by whisper.el itself if missing (git, cmake, g++) |
+| ECA server | `~/.emacs.d/eca/eca` (+ `eca-version`), fetched by eca-emacs's own downloader, which also upgrades it when a newer release exists |
+| earwig dictation/commands | `sox` (`sudo dnf install sox`; ffmpeg works without streaming), curl, Orukeet speech server in `~/.local/share/orukeet`: `uv venv --python 3.12 .venv`, `uv pip install` the v0.1.1 wheel + `local-server-requirements.txt`, `curl` `examples/local_server.py`, `.venv/bin/orukeet install --device cpu --cache ./orukeet-cache --output installation.json` (~700 MB model + runtime) |
 | TeX LSP | digestif (ships with TeX Live), `/usr/bin/info` + latex2e.info for docs |
 | Python LSP | basedpyright: `uv tool install basedpyright` (uv itself: `curl -LsSf https://astral.sh/uv/install.sh \| sh`) |
 | Python debugging (dap-mode) | `debugpy` importable by the project interpreter (`uv add --dev debugpy`) |
